@@ -34,12 +34,14 @@
  uitnodigingen/{email}       rol, schoolId, klasIds[]  (collega koppelen)
  scholen/{schoolId}          naam
  scholen/{s}/klassen/{k}     naam, pinHash, categorieen[], keuzebordId, geluid,
-                             toonTeller, dagkleuren[]
+                             toonTeller, dagkleuren[], timer{start,eind},
+                             middagVanaf ("12:00"), planningGedaan
    kinderen/{id}             naam, symbool, foto, actief, teller{actId:n}
    activiteiten/{id}         naam, plaatje, foto, plekken, kleur,
                              categorie, beschrijving   (de bibliotheek)
    keuzeborden/{id}          naam, beschrijving, items[{a, plekken, kleur}]
                              (a=activiteitId; een selectie, bijv. per thema)
+   planning/{datum}          o, m  (keuzebordId voor ochtend / middag)
    bord/stand                rondeId, plaatsen{kindId:{a,s,k}}
                              (a=activiteitId, s=start, k=keuzeId)
    keuzes/{id}               kindId, activiteitId, start, eind,
@@ -120,6 +122,14 @@ body.st-bord.lk:not([data-tab=bord]) #bord{display:none}
 #knoppen{display:flex;flex-direction:column;gap:10px;justify-content:space-between}
 .rondknop{width:64px;height:64px;border-radius:50%;padding:0;font-size:30px;background:#fff;box-shadow:0 2px 6px #0002;position:relative;touch-action:none}
 #tandwiel{opacity:.45}
+#klok{display:none;flex:none;height:100%;aspect-ratio:1;max-width:28%;background:#fff;border-radius:var(--rond);box-shadow:inset 0 2px 8px #0001;flex-direction:column;align-items:center;justify-content:center;gap:5cqmin;padding:8px;container-type:size;cursor:default}
+#klok.aan{display:flex}
+#klok .schijf{width:70cqmin;height:70cqmin;border-radius:50%;background:conic-gradient(#e85d5d calc(var(--p,1)*1turn),#f1edf7 0);box-shadow:0 0 0 4px #fff,0 0 0 7px #0001}
+#klok b{font-size:13cqmin;font-variant-numeric:tabular-nums;line-height:1}
+#klok.om{background:#fff3d6;cursor:pointer;animation:flits 1s steps(2) infinite}
+#klok .bel{font-size:52cqmin;line-height:1;animation:schud .6s ease-in-out infinite}
+@keyframes flits{50%{background:#ffd98a}}
+@keyframes schud{0%,100%{transform:rotate(0)}25%{transform:rotate(-14deg)}75%{transform:rotate(14deg)}}
 body.lk #tandwiel{visibility:hidden}
 .rondknop.houd::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:6px solid var(--accent);animation:vul var(--ms) linear forwards}
 @keyframes vul{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0)}}
@@ -188,6 +198,13 @@ table.heat td.nul{color:#d55;background:#fff3f3;font-weight:800}
 .bar.nul b{color:#d55}
 .printkop{display:none}
 @media (max-width:700px){body{font-size:15px}#paneel{padding:10px}.rondknop{width:52px;height:52px;font-size:24px}}
+@media (max-height:620px){.rondknop{width:44px;height:44px;font-size:20px}}
+table.plan{border-collapse:separate;border-spacing:6px;margin:4px -6px}
+table.plan th{font-size:.9em;text-align:left;white-space:nowrap;padding:0 4px}
+table.plan th.nu{color:#2f9e5b}
+table.plan select{width:160px}
+table.plan td.nu select{border-color:#6fcf97;background:#effaf3}
+table.plan select:disabled{opacity:.45}
 @media print{
   @page{size:A4;margin:14mm}
   html,body{height:auto;overflow:visible;background:#fff;font-size:11pt}
@@ -209,8 +226,10 @@ table.heat td.nul{color:#d55;background:#fff3f3;font-weight:800}
   <div id="onder">
     <div id="dagen"></div>
     <div id="bak"></div>
+    <div id="klok" aria-live="polite"></div>
     <div id="knoppen">
       <button id="tandwiel" class="rondknop" aria-label="Leerkracht (3 seconden vasthouden)">⚙️</button>
+      <button id="klokknop" class="rondknop" aria-label="Timer instellen (vasthouden)">⏱️</button>
       <button id="bezem" class="rondknop" aria-label="Opruimen, nieuwe ronde (vasthouden)">🧹</button>
     </div>
   </div>
@@ -239,6 +258,8 @@ async function hash(t) {
 const SYMBOLEN = '🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🦆 🦉 🦄 🐝 🦋 🐞 🐢 🐠 🐬 🐳 🦖 🐘 🦒 🦔 🚗 🚀 ⚽ 🎈 🌈 ⭐ 🌻 🍎 🍓 ☂️'.split(' ');
 const KLEUREN = ['#f8b4b4', '#fbd38d', '#faf089', '#9ae6b4', '#81e6d9', '#90cdf4', '#a3bffa', '#d6bcfa', '#fbb6ce', '#cbd5e0'];
 const DAGNAMEN = ['ma', 'di', 'wo', 'do', 'vr'];
+const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+const DAGDELEN = [['o', '🌅 Ochtend'], ['m', '🌞 Middag']];
 const DAGKLEUREN = ['#e85d5d', '#f2c94c', '#6fcf97', '#56a8e8', '#b07cd8']; // ma rood, di geel, wo groen, do blauw, vr paars (aanpasbaar bij Instellingen)
 const CATS = ['Constructief/motoriek', 'Creatief', 'Overig', 'Rekenen', 'Spel', 'Taal'];
 // naam, plaatje, plekken, kleurindex, categorie-index (de eerste 20 staan op het standaard-keuzebord)
@@ -330,6 +351,7 @@ const LS = {
 // ====================================================================
 const S = {
   user: null, ik: null, klasId: null, klas: null, kids: [], acts: [], borden: [], bordEdit: null, cat: null, moetjes: [], stand: { plaatsen: {} },
+  planning: [], planWeek: 0, planGeschoond: false,
   wacht: {}, ghost: null, tab: 'bord', unsubs: [], klaar: {},
   ov: { periode: 'week', weergave: 'kind', kind: '', van: dagStr(), tot: dagStr(), keuzes: null },
   mf: { act: '', week: false, groep: true, kids: [] },
@@ -456,6 +478,7 @@ function openKlas(klasId) {
   op('acts', K('activiteiten'), v => S.acts = v.sort(opNaam));
   op('borden', K('keuzeborden'), v => S.borden = v.sort(opNaam));
   op('moetjes', K('moetjes'), v => S.moetjes = v);
+  op('planning', K('planning'), v => S.planning = v);
   op('stand', K('bord/stand'), v => S.stand = v || { plaatsen: {}, rondeId: nieuwId() });
 }
 function ververs(wat) {
@@ -463,6 +486,7 @@ function ververs(wat) {
   if (!document.body.classList.contains('st-bord')) { document.body.className = 'st-bord' + (LOKAAL ? ' lokaal' : '') + (navigator.onLine ? '' : ' offline'); zetTab('bord'); return; }
   document.title = 'Keuzebord – ' + S.klas.naam;
   renderBord();
+  pasPlanningToe();
   if (document.body.classList.contains('lk') && ['kinderen', 'activiteiten', 'moetjes', 'keuzeborden'].includes(S.tab) && !sorteert) renderTab();
 }
 
@@ -503,6 +527,7 @@ function renderBord() {
   const dk = dagkleuren(), nu = vandaagIdx();
   dagen.classList.toggle('aan', moetjesNu().length > 0);
   dagen.innerHTML = dk.map((c, i) => `<div class="dag${i === nu ? ' nu' : ''}" data-dag="${i}" style="--dk:${c}" title="${DAGNAMEN[i]}"></div>`).join('');
+  renderKlok(false);
   pasAan();
 }
 
@@ -523,13 +548,79 @@ new ResizeObserver(() => pasAan()).observe($('#bord'));
 
 // ---------- geluid ----------
 let ac;
-function geluid() {
-  if (S.klas.geluid === false) return;
+function audio() { ac ||= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume().catch(() => { }); return ac; }
+function toon(freqs, type, stap, duur, herhaal = 1, pauze = 0) {
   try {
-    ac ||= new (window.AudioContext || window.webkitAudioContext)();
-    [523, 659, 784].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .09; o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .25); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .3); });
+    const a = audio();
+    for (let r = 0; r < herhaal; r++) freqs.forEach((f, i) => { const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + r * pauze + i * stap; o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(.28, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + duur); o.connect(g).connect(a.destination); o.start(t); o.stop(t + duur + .05); });
   } catch (e) { }
 }
+function geluid() { if (S.klas.geluid !== false) toon([523, 659, 784], 'triangle', .09, .25); }
+const bel = () => toon([784, 988, 1175], 'sine', .16, .7, 3, .9); // timer klaar: speelt altijd
+
+// ---------- timer (staat in het klasdocument, dus op alle schermen van de klas tegelijk) ----------
+const klok = $('#klok');
+let klokTik = null, gerinkeld = 0;
+const timerNu = () => S.klas?.timer?.eind ? S.klas.timer : null;
+const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function renderKlok(meetOpnieuw = true) {
+  const t = timerNu(), nu = Date.now(), was = klok.classList.contains('aan');
+  const aan = !!t && nu < t.eind + 120000; // na afloop nog 2 minuten zichtbaar (of tot iemand erop tikt)
+  klok.classList.toggle('aan', aan);
+  if (aan) {
+    const rest = t.eind - nu, om = rest <= 0;
+    klok.classList.toggle('om', om);
+    if (om) {
+      if (gerinkeld !== t.eind && rest > -15000) { gerinkeld = t.eind; bel(); }
+      if (!$('.bel', klok)) klok.innerHTML = '<div class="bel">🔔</div><b>Tijd is om!</b>';
+    } else {
+      if (!$('.schijf', klok)) klok.innerHTML = '<div class="schijf"></div><b></b>';
+      $('.schijf', klok).style.setProperty('--p', Math.min(1, rest / Math.max(1000, t.eind - (t.start || nu))));
+      $('b', klok).textContent = mmss(rest);
+    }
+    klokTik ||= setInterval(renderKlok, 500);
+  } else { clearInterval(klokTik); klokTik = null; klok.classList.remove('om'); klok.innerHTML = ''; }
+  if (meetOpnieuw && aan !== was) pasAan();
+}
+klok.onclick = () => { if (klok.classList.contains('om')) { S.klas.timer = null; renderKlok(); DB.put(KLAS(), { timer: null }).catch(console.warn); } };
+function timerDialoog() {
+  audio(); // geluid alvast vrijgeven op dit apparaat (browsers willen eerst een tik)
+  const t = timerNu(), loopt = t && t.eind > Date.now();
+  const d = dlg(`<div class="f"><h2>⏱️ Timer</h2>
+    ${loopt ? `<div class="rij"><span style="flex:1">Loopt nog <b>${mmss(t.eind - Date.now())}</b></span><button data-plus>＋ 5 min</button><button class="rood" data-stop>Stoppen</button></div><p class="zacht" style="margin:0">Of start een nieuwe:</p>` : '<p class="zacht" style="margin:0">De timer verschijnt naast de bak, op alle schermen van deze klas. Als de tijd om is, klinkt er een belletje.</p>'}
+    <div class="rij">${[5, 10, 15, 20, 30, 45, 60].map(m => `<button class="pri" data-m="${m}">${m} min</button>`).join('')}</div>
+    <div class="rij"><input id="t-min" type="number" min="1" max="240" placeholder="…" style="width:90px"> minuten <button data-eigen>▶ Start</button></div>
+    <div class="rij"><button data-sluit>Sluiten</button></div></div>`);
+  $('.f', d).onclick = e => {
+    const b = e.target.closest('button'); if (!b || b.dataset.sluit != null) return;
+    const nu = Date.now(), zet = (timer, melding) => { S.klas.timer = timer; renderKlok(); DB.put(KLAS(), { timer }).catch(x => toast(x.message)); d.close(); if (melding) toast(melding); };
+    const start = m => zet({ start: nu, eind: nu + m * 60000 }, `⏱️ Timer van ${m} minuten loopt`);
+    if (b.dataset.m) start(+b.dataset.m);
+    else if (b.dataset.eigen != null) { const m = Math.round(+$('#t-min', d).value); if (!(m >= 1 && m <= 240)) return toast('Kies 1 tot 240 minuten'); start(m); }
+    else if (b.dataset.plus != null) { const n = timerNu(); if (n) zet({ start: n.start || nu, eind: Math.max(n.eind, nu) + 300000 }, '5 minuten erbij'); }
+    else if (b.dataset.stop != null) zet(null, 'Timer gestopt');
+  };
+}
+
+// ---------- vooruit plannen: per dag en dagdeel een keuzebord ----------
+const middagVanaf = () => /^\d\d:\d\d$/.test(S.klas?.middagVanaf || '') ? S.klas.middagVanaf : '12:00';
+const dagdeelNu = (t = Date.now()) => { const d = new Date(t), [h, m] = middagVanaf().split(':').map(Number); return d.getHours() * 60 + d.getMinutes() >= h * 60 + m ? 'm' : 'o'; };
+const gepland = (dag, dd) => S.planning.find(p => p.id === dag)?.[dd] || '';
+// zet het geplande keuzebord van dit dagdeel één keer op het bord; daarna mag de leerkracht het gewoon zelf wisselen
+function pasPlanningToe() {
+  if (!S.klas || !S.klaar.klas || !S.klaar.planning || !S.klaar.borden || !S.klaar.stand) return;
+  const dag = dagStr(), dd = dagdeelNu(), id = gepland(dag, dd), b = S.borden.find(x => x.id === id);
+  if (!b) return;
+  const sleutel = `${dag}|${dd}|${id}`;
+  if (S.klas.planningGedaan === sleutel) return;
+  S.klas.planningGedaan = sleutel;
+  const wissel = S.klas.keuzebordId !== id;
+  if (wissel) { if (Object.keys(S.stand.plaatsen || {}).length) opruimen(true); S.klas.keuzebordId = id; }
+  DB.put(KLAS(), { keuzebordId: id, planningGedaan: sleutel }).catch(console.warn);
+  if (wissel) { renderBord(); toast(`📅 Volgens de planning staat nu "${b.naam}" op het bord`); }
+}
+setInterval(() => { if (document.body.classList.contains('st-bord')) pasPlanningToe(); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && document.body.classList.contains('st-bord')) pasPlanningToe(); });
 
 // ---------- kiezen (transactie: een hoek raakt nooit voller dan het maximum) ----------
 async function kies(kindId, actId) {
@@ -568,11 +659,11 @@ async function kies(kindId, actId) {
   renderBord();
 }
 
-function opruimen() {
+function opruimen(stil) {
   const nu = Date.now(), ops = Object.values(S.stand.plaatsen || {}).map(v => ({ p: K('keuzes/' + v.k), d: { eind: nu } }));
   const doc = { plaatsen: {}, rondeId: nieuwId(), vorigeRonde: nu };
   ops.push({ p: K('bord/stand'), d: doc, merge: false });
-  DB.batch(ops).catch(console.warn); S.stand = doc; S.wacht = {}; renderBord(); toast('Opgeruimd! Nieuwe ronde 🧹');
+  DB.batch(ops).catch(console.warn); S.stand = doc; S.wacht = {}; renderBord(); if (stil !== true) toast('Opgeruimd! Nieuwe ronde 🧹');
 }
 
 function planDag(kindId, dag) {
@@ -630,6 +721,7 @@ function houdIn(el, ms, fn, tip) {
 }
 houdIn($('#tandwiel'), 3000, vraagPin, 'Houd het tandwiel 3 seconden ingedrukt voor de leerkrachtmodus');
 houdIn($('#bezem'), 1500, opruimen, 'Houd de bezem even ingedrukt om op te ruimen');
+houdIn($('#klokknop'), 1500, timerDialoog, 'Houd de klok even ingedrukt om de timer in te stellen');
 
 // ====================================================================
 //  Leerkrachtmodus
@@ -794,8 +886,16 @@ function tabKeuzeborden() {
     P.innerHTML = `<div class="blok"><div class="rij"><h2 style="flex:1">Keuzeborden</h2><button class="pri" data-nieuw>＋ Voeg keuzebord toe</button></div>
       <p class="zacht">Een keuzebord is een selectie uit je activiteiten, bijvoorbeeld per thema. Eén keuzebord staat op het digibord.</p>
       ${S.borden.map(x => { const aan = x.id === S.klas.keuzebordId; return `<div class="arij" data-id="${x.id}" style="--kl:${aan ? '#6fcf97' : '#ddd8e6'};flex-wrap:wrap"><span class="n">${esc(x.naam)} <span class="zacht">· ${(x.items || []).length} activiteiten${x.beschrijving ? ' · ' + esc(x.beschrijving) : ''}</span></span>${aan ? '<b>✔ Staat op het bord</b>' : '<button class="klein pri" data-start>▶ Op het bord zetten</button>'}<button class="klein" data-bew>✏️ Wijzigen</button><button class="klein" data-kopie>Kopie</button>${aan ? '' : '<button class="klein rood" data-weg>Verwijderen</button>'}</div>`; }).join('') || '<p>Nog geen keuzeborden. Zonder keuzebord staan alle activiteiten op het bord.</p>'}</div>`;
+    P.insertAdjacentHTML('beforeend', planningHtml());
+    if (!S.planGeschoond) { S.planGeschoond = true; const grens = dagStr(Date.now() - 28 * 864e5); for (const p of S.planning) if (p.id < grens) DB.del(K('planning/' + p.id)).catch(console.warn); }
+    P.onchange = e => {
+      const t = e.target;
+      if (t.dataset.plan) { const [dag, dd] = t.dataset.plan.split('|'); DB.put(K('planning/' + dag), { [dd]: t.value }).catch(z => toast(z.message)); }
+      else if (t.dataset.mv != null && /^\d\d:\d\d$/.test(t.value)) DB.put(KLAS(), { middagVanaf: t.value }).catch(z => toast(z.message));
+    };
     P.onclick = e => {
       const t = e.target, x = S.borden.find(y => y.id === t.closest('.arij')?.dataset.id);
+      if (t.dataset.pw) { S.planWeek = Math.max(0, S.planWeek + +t.dataset.pw); return tabKeuzeborden(); }
       const maak = doc => { const id = nieuwId(); S.borden.push({ id, ...doc }); DB.put(pad(id), doc, false).catch(z => toast(z.message)); S.bordEdit = id; tabKeuzeborden(); };
       if (t.dataset.nieuw != null) maak({ naam: 'Nieuw keuzebord', beschrijving: '', items: [] });
       else if (!x) return;
@@ -828,6 +928,20 @@ function tabKeuzeborden() {
     else if (t.dataset.plus) { S.cat = catVan(S.acts.find(a => a.id === t.dataset.plus)); bewaar([...items, { a: t.dataset.plus }]); }
     else if (t.dataset.min != null) bewaar(items.filter(i => i.a !== t.closest('.arij').dataset.a));
   };
+}
+
+function planningHtml() {
+  const ma = new Date(); ma.setHours(12, 0, 0, 0); ma.setDate(ma.getDate() - vandaagIdx() + 7 * S.planWeek);
+  const dagen = Array.from({ length: 5 }, (_, i) => { const d = new Date(ma); d.setDate(ma.getDate() + i); return d; });
+  const vandaag = dagStr(), ddNu = dagdeelNu(), dm = d => `${d.getDate()} ${MAANDEN[d.getMonth()]}`;
+  const opties = sel => '<option value="">– geen –</option>' + S.borden.map(b => `<option value="${b.id}" ${b.id === sel ? 'selected' : ''}>${esc(b.naam)}</option>`).join('');
+  const titel = S.planWeek === 0 ? 'Deze week' : S.planWeek === 1 ? 'Volgende week' : `Week van ${dm(dagen[0])}`;
+  return `<div class="blok"><div class="rij"><h2 style="flex:1">📅 Vooruit plannen</h2><button class="klein" data-pw="-1" ${S.planWeek ? '' : 'disabled style="opacity:.4"'}>◀</button><b style="min-width:9em;text-align:center">${titel}</b><button class="klein" data-pw="1">▶</button></div>
+    <p class="zacht">Kies per dagdeel welk keuzebord klaarstaat. Zodra dat dagdeel begint, komt het vanzelf op het bord; staan er nog kinderen op een ander keuzebord, dan wordt het bord eerst opgeruimd. Daarna kun je gewoon zelf nog wisselen.</p>
+    <div class="scroll"><table class="plan"><tr><th></th>${dagen.map(d => `<th class="${dagStr(d) === vandaag ? 'nu' : ''}">${DAGNAMEN[(d.getDay() + 6) % 7]} ${dm(d)}</th>`).join('')}</tr>
+    ${DAGDELEN.map(([dd, naam]) => `<tr><th>${naam}</th>${dagen.map(d => { const ds = dagStr(d), nu = ds === vandaag && dd === ddNu, voorbij = ds < vandaag || (ds === vandaag && dd === 'o' && ddNu === 'm'); return `<td class="${nu ? 'nu' : ''}"><select data-plan="${ds}|${dd}" ${voorbij ? 'disabled' : ''} title="${nu ? 'Nu' : ''}">${opties(gepland(ds, dd))}</select></td>`; }).join('')}</tr>`).join('')}
+    </table></div>
+    <div class="rij"><label class="rij">De middag begint om <input type="time" data-mv value="${middagVanaf()}"></label></div></div>`;
 }
 
 // ---------- Moetjes ----------
@@ -984,9 +1098,9 @@ async function beheer() {
 
 // ---------- export, import, demo ----------
 async function exporteer() {
-  const [kinderen, activiteiten, moetjes, keuzes, keuzeborden] = await Promise.all(['kinderen', 'activiteiten', 'moetjes', 'keuzes', 'keuzeborden'].map(c => DB.list(K(c))));
+  const [kinderen, activiteiten, moetjes, keuzes, keuzeborden, planning] = await Promise.all(['kinderen', 'activiteiten', 'moetjes', 'keuzes', 'keuzeborden', 'planning'].map(c => DB.list(K(c))));
   const { pinHash, ...klas } = zonderId(S.klas);
-  const blob = new Blob([JSON.stringify({ soort: 'keuzebord-backup', versie: 1, datum: new Date().toISOString(), klas, stand: zonderId(S.stand), kinderen, activiteiten, moetjes, keuzes, keuzeborden })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ soort: 'keuzebord-backup', versie: 1, datum: new Date().toISOString(), klas, stand: zonderId(S.stand), kinderen, activiteiten, moetjes, keuzes, keuzeborden, planning })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `keuzebord-${S.klas.naam.replace(/[^\w-]+/g, '_')}-${dagStr()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 async function importeer(file) {
@@ -995,7 +1109,7 @@ async function importeer(file) {
     if (d.soort !== 'keuzebord-backup') throw new Error('Dit is geen back-up van het keuzebord');
     if (!confirm(`"${d.klas?.naam || d.titel || 'Back-up'}" (${d.activiteiten?.length || 0} activiteiten, ${d.keuzeborden?.length || 0} keuzeborden, ${d.kinderen?.length || 0} kinderen, ${d.keuzes?.length || 0} keuzes) in deze klas zetten? Bestaande gegevens met dezelfde id worden overschreven.`)) return;
     const ops = []; if (d.klas) ops.push({ p: KLAS(), d: d.klas }); if (d.stand) ops.push({ p: K('bord/stand'), d: d.stand, merge: false });
-    for (const c of ['kinderen', 'activiteiten', 'moetjes', 'keuzes', 'keuzeborden']) for (const x of d[c] || []) ops.push({ p: K(c + '/' + x.id), d: zonderId(x), merge: false });
+    for (const c of ['kinderen', 'activiteiten', 'moetjes', 'keuzes', 'keuzeborden', 'planning']) for (const x of d[c] || []) ops.push({ p: K(c + '/' + x.id), d: zonderId(x), merge: false });
     await DB.batch(ops); toast('Back-up teruggezet');
   } catch (e) { toast('Importeren mislukt: ' + e.message); }
 }
